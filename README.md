@@ -420,7 +420,9 @@ The active RSA key remains the only signing key. Add one or more public keys to 
 
 For a suspected private-key compromise, do not wait: in one deploy, make NEXT the active keypair, remove NEXT from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` if it was published there as a standby, and leave OLD out entirely. The gateway stops accepting OLD tokens at once, but that alone does not contain the compromise: a verifier or an intermediary cache holding the previous JWKS keeps trusting OLD, and rejects NEXT, until it refreshes. With caches at more than one layer that can exceed any single cache lifetime, so do not rely on elapsed time.
 
-After the deploy, purge any CDN or proxy cache of `/.well-known/jwks.json`, then restart or otherwise force a JWKS refresh in every verifying service. Confirm that each one rejects a token signed by OLD before treating the compromise as contained.
+After the deploy, purge any CDN or proxy cache of `/.well-known/jwks.json`, then restart or otherwise force a JWKS refresh in every verifying service. Confirm for each one that OLD's `kid` is absent from the key set it is using, or that an otherwise valid token signed by OLD fails at key lookup while one signed by NEXT verifies. A rejection for expiry or audience proves nothing.
+
+Removing OLD does not undo what it was used for. An authorization code or refresh token forged with OLD and redeemed while OLD was trusted yields tokens signed by the active key, and that refresh session keeps rotating. Revoke the refresh sessions created or refreshed during the exposure window, and allow for access tokens issued in it to expire, before treating the compromise as contained.
 
 To avoid that window, keep a standby NEXT public key published in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` at all times, with its private key stored offline. Verifiers then already trust NEXT when an emergency swap happens; they still trust OLD until they refresh, so the purge and confirmation above are required either way.
 
