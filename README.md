@@ -413,16 +413,16 @@ Migration files are in `migrations/` and tracked in the `_migrations` table.
 The active RSA key remains the only signing key. Add one or more public keys to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` by base64-encoding their concatenated PEM blocks; never include private keys in this value. The gateway publishes these keys after the active key and accepts them for its own token verification.
 
 1. Add the NEXT public key to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
-2. Wait at least the longest verifier JWKS cache. The gateway advertises `max-age=3600` (one hour), and the current verifier cache limit is one hour.
-3. Make NEXT the active keypair in `RSA_PRIVATE_KEY_BASE64` and `RSA_PUBLIC_KEY_BASE64`, put the OLD public key in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64`, and deploy. Continue signing with NEXT while the gateway verifies tokens from both keys.
+2. Purge any CDN or proxy cache of `/.well-known/jwks.json`, then wait at least the longest verifier JWKS cache. The gateway advertises `max-age=3600` (one hour), and the current verifier cache limit is one hour. Without the purge, a verifier can refetch a cached response that predates NEXT and hold it for another interval. Before continuing, confirm each verifying service has NEXT's `kid` in the JWKS it is using.
+3. Make NEXT the active keypair in `RSA_PRIVATE_KEY_BASE64` and `RSA_PUBLIC_KEY_BASE64`, replace NEXT with the OLD public key in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64`, and deploy. The gateway refuses to start if a key appears in both places or if the private and public halves of the active keypair do not match. Continue signing with NEXT while the gateway verifies tokens from both keys.
 4. Wait at least the longest token lifetime before removing OLD. With the current defaults, refresh tokens are the long pole at 86,400 seconds (24 hours), configured by `JWT_REFRESH_TOKEN_EXPIRY`; use the effective configured value and account for any longer access-token expiry.
 5. Remove OLD from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
 
-For a suspected private-key compromise, do not wait: make NEXT the active keypair and remove the OLD public key from the JWKS in the same deploy. The gateway stops accepting OLD tokens at once, but that alone does not contain the compromise: a verifier or an intermediary cache holding the previous JWKS keeps trusting OLD, and rejects NEXT, until it refreshes (up to one hour).
+For a suspected private-key compromise, do not wait: in one deploy, make NEXT the active keypair, remove NEXT from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` if it was published there as a standby, and leave OLD out entirely. The gateway stops accepting OLD tokens at once, but that alone does not contain the compromise: a verifier or an intermediary cache holding the previous JWKS keeps trusting OLD, and rejects NEXT, until it refreshes (up to one hour).
 
 After the deploy, purge any CDN or proxy cache of `/.well-known/jwks.json`, then restart or otherwise force a JWKS refresh in every verifying service. Confirm that each one rejects a token signed by OLD before treating the compromise as contained.
 
-To avoid that window, keep a standby NEXT public key published in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` at all times, with its private key stored offline. Verifiers then already trust NEXT when an emergency swap happens.
+To avoid that window, keep a standby NEXT public key published in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` at all times, with its private key stored offline. Verifiers then already trust NEXT when an emergency swap happens; they still trust OLD until they refresh, so the purge and confirmation above are required either way.
 
 ## For Developers: Integrating with Auth Gateway
 

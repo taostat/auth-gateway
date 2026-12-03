@@ -30,8 +30,8 @@ function thumbprint(publicKey: string): string {
     .digest('base64url');
 }
 
-function signToken(privateKey: string, audience: string, kid?: string): string {
-  return jwt.sign({ sub: 'rotation-test', type: 'access' }, privateKey, {
+function signToken(privateKey: string, audience: string, kid?: string, type: 'access' | 'id' = 'access'): string {
+  return jwt.sign({ sub: 'rotation-test', type }, privateKey, {
     algorithm: 'RS256',
     issuer: config.jwtIssuer,
     audience,
@@ -99,8 +99,8 @@ describe('verification-only signing keys', () => {
     const accessToken = signToken(next.privateKey, config.jwtAudience, nextKid);
     expect(verifyToken(accessToken)).toMatchObject({ sub: 'rotation-test', type: 'access' });
 
-    const idToken = signToken(next.privateKey, 'rotation-client', nextKid);
-    expect(verifyIdToken(idToken, 'rotation-client')).toMatchObject({ sub: 'rotation-test' });
+    const idToken = signToken(next.privateKey, 'rotation-client', nextKid, 'id');
+    expect(verifyIdToken(idToken, 'rotation-client')).toMatchObject({ sub: 'rotation-test', type: 'id' });
 
     const issuedToken = createAccessToken('active-signer', []);
     expect(jwt.decode(issuedToken, { complete: true })?.header.kid).toBe(getKid());
@@ -155,5 +155,15 @@ describe('verification-only signing keys', () => {
     const activePublicKey = crypto.createPublicKey(getPrivateKey()).export({ format: 'pem', type: 'spki' }).toString();
     config.rsaVerificationPublicKeysBase64 = encodeBundle(activePublicKey);
     expect(() => loadKeys()).toThrow(/contains a duplicate key/i);
+  });
+
+  test('fails startup when the active public key does not belong to the private key', () => {
+    const initialPublicKey = config.rsaPublicKeyBase64;
+    config.rsaPublicKeyBase64 = Buffer.from(generateRsaKeyPair().publicKey, 'utf-8').toString('base64');
+    try {
+      expect(() => loadKeys()).toThrow(/does not match the configured RSA private key/i);
+    } finally {
+      config.rsaPublicKeyBase64 = initialPublicKey;
+    }
   });
 });

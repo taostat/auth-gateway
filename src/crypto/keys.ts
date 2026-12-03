@@ -109,6 +109,17 @@ export function loadKeys(): { privateKey: string; publicKey: string } {
   }
 
   const activeEntry = makeKeyEntry(loadedPublicKey, activePublicKeySetting);
+  let signingPublicKey: string;
+  try {
+    signingPublicKey = crypto.createPublicKey(loadedPrivateKey).export({ format: 'pem', type: 'spki' }).toString();
+  } catch {
+    throw new Error('The configured RSA private key is not a parseable private key PEM.');
+  }
+  if (makeKeyEntry(signingPublicKey, 'The configured RSA private key').kid !== activeEntry.kid) {
+    throw new Error(
+      `${activePublicKeySetting} does not match the configured RSA private key. Set both to the same keypair.`,
+    );
+  }
   const entries = [activeEntry];
   if (config.rsaVerificationPublicKeysBase64) {
     for (const pem of parseVerificationKeyBundle(config.rsaVerificationPublicKeysBase64)) {
