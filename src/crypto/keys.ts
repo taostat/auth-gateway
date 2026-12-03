@@ -111,7 +111,10 @@ export function loadKeys(): { privateKey: string; publicKey: string } {
   const activeEntry = makeKeyEntry(loadedPublicKey, activePublicKeySetting);
   let signingPublicKey: string;
   try {
-    signingPublicKey = crypto.createPublicKey(loadedPrivateKey).export({ format: 'pem', type: 'spki' }).toString();
+    signingPublicKey = crypto
+      .createPublicKey(crypto.createPrivateKey(loadedPrivateKey))
+      .export({ format: 'pem', type: 'spki' })
+      .toString();
   } catch {
     throw new Error('The configured RSA private key is not a parseable private key PEM.');
   }

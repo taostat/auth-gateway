@@ -157,6 +157,16 @@ describe('verification-only signing keys', () => {
     expect(() => loadKeys()).toThrow(/contains a duplicate key/i);
   });
 
+  test('fails startup when a public key is supplied as the private key', () => {
+    const initialPrivateKey = config.rsaPrivateKeyBase64;
+    config.rsaPrivateKeyBase64 = config.rsaPublicKeyBase64;
+    try {
+      expect(() => loadKeys()).toThrow(/not a parseable private key PEM/i);
+    } finally {
+      config.rsaPrivateKeyBase64 = initialPrivateKey;
+    }
+  });
+
   test('fails startup when the active public key does not belong to the private key', () => {
     const initialPublicKey = config.rsaPublicKeyBase64;
     config.rsaPublicKeyBase64 = Buffer.from(generateRsaKeyPair().publicKey, 'utf-8').toString('base64');
