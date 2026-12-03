@@ -206,6 +206,7 @@ Confidential clients must authenticate when calling `/v1/device/code`. Public cl
 | `RSA_PUBLIC_KEY_PATH` | Path to RSA public key | — | Yes* |
 | `RSA_PRIVATE_KEY_BASE64` | Base64-encoded private key | — | Yes* |
 | `RSA_PUBLIC_KEY_BASE64` | Base64-encoded public key | — | Yes* |
+| `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` | Base64-encoded concatenated RSA public key PEMs for verification only | — | No |
 | `JWT_ISSUER` | JWT issuer claim (should match `PUBLIC_URL` for OIDC) | `http://localhost:3000` | No |
 | `JWT_AUDIENCE` | JWT audience claim | `bittensor-apps` | No |
 | `JWT_ACCESS_TOKEN_EXPIRY` | Access token TTL fallback (seconds) | `900` | No |
@@ -401,10 +402,23 @@ Migration files are in `migrations/` and tracked in the `_migrations` table.
 - Use HTTPS via a reverse proxy (nginx, Caddy, etc.)
 - Set `TRUST_PROXY` to match your ingress / proxy topology
 - Provide RSA keys via `RSA_PRIVATE_KEY_BASE64` / `RSA_PUBLIC_KEY_BASE64`
+- Optionally provide additional verification-only RSA public keys via `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` (base64-encoded concatenated PEM blocks)
 - Configure `PUBLIC_URL` to your external URL
 - Set `VERIFICATION_URI` to your public device verification URL
 - Set `TAOSTATS_API_KEY` if using `delegate:*` or `staker:*` scopes
 - Monitor `/health` endpoint (checks both subtensor and database connectivity)
+
+### Signing-key rotation
+
+The active RSA key remains the only signing key. Add one or more public keys to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` by base64-encoding their concatenated PEM blocks; never include private keys in this value. The gateway publishes these keys after the active key and accepts them for its own token verification.
+
+1. Add the NEXT public key to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
+2. Wait at least the longest verifier JWKS cache. The gateway advertises `max-age=3600` (one hour), and the current verifier cache limit is one hour.
+3. Make NEXT the active keypair in `RSA_PRIVATE_KEY_BASE64` and `RSA_PUBLIC_KEY_BASE64`, put the OLD public key in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64`, and deploy. Continue signing with NEXT while the gateway verifies tokens from both keys.
+4. Wait at least the longest token lifetime before removing OLD. With the current defaults, refresh tokens are the long pole at 86,400 seconds (24 hours), configured by `JWT_REFRESH_TOKEN_EXPIRY`; use the effective configured value and account for any longer access-token expiry.
+5. Remove OLD from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
+
+For a suspected private-key compromise, rotate to NEXT and remove the compromised OLD public key as soon as the verifier-cache rollout permits. Skip the token-lifetime wait and accept that sessions using OLD tokens will end.
 
 ## For Developers: Integrating with Auth Gateway
 

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { getKid, getPrivateKey, getPublicKey } from './keys';
+import { getKid, getPrivateKey, getVerificationPublicKey } from './keys';
 import { config } from '../config';
 import { AuthPurpose, JwtClaims } from '../types';
 
@@ -175,8 +175,18 @@ export function createIdToken(
  */
 const CLOCK_TOLERANCE_SECONDS = 5;
 
+function getTokenVerificationKey(token: string): string {
+  const decoded = jwt.decode(token, { complete: true });
+  if (!decoded) throw new Error('Invalid JWT.');
+  const kid = decoded.header.kid;
+  if (typeof kid !== 'string' || kid.length === 0) {
+    throw new Error('JWT header is missing kid.');
+  }
+  return getVerificationPublicKey(kid);
+}
+
 export function verifyIdToken(token: string, clientId: string): JwtClaims {
-  const decoded = jwt.verify(token, getPublicKey(), {
+  const decoded = jwt.verify(token, getTokenVerificationKey(token), {
     algorithms: ['RS256'],
     issuer: config.jwtIssuer,
     audience: clientId,
@@ -186,7 +196,7 @@ export function verifyIdToken(token: string, clientId: string): JwtClaims {
 }
 
 export function verifyToken(token: string): JwtClaims {
-  const decoded = jwt.verify(token, getPublicKey(), {
+  const decoded = jwt.verify(token, getTokenVerificationKey(token), {
     algorithms: ['RS256'],
     issuer: config.jwtIssuer,
     audience: config.jwtAudience,
