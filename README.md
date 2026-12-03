@@ -206,6 +206,7 @@ Confidential clients must authenticate when calling `/v1/device/code`. Public cl
 | `RSA_PUBLIC_KEY_PATH` | Path to RSA public key | — | Yes* |
 | `RSA_PRIVATE_KEY_BASE64` | Base64-encoded private key | — | Yes* |
 | `RSA_PUBLIC_KEY_BASE64` | Base64-encoded public key | — | Yes* |
+| `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` | Base64-encoded concatenated RSA public key PEMs for verification only | — | No |
 | `JWT_ISSUER` | JWT issuer claim (should match `PUBLIC_URL` for OIDC) | `http://localhost:3000` | No |
 | `JWT_AUDIENCE` | JWT audience claim | `bittensor-apps` | No |
 | `JWT_ACCESS_TOKEN_EXPIRY` | Access token TTL fallback (seconds) | `900` | No |
@@ -401,10 +402,29 @@ Migration files are in `migrations/` and tracked in the `_migrations` table.
 - Use HTTPS via a reverse proxy (nginx, Caddy, etc.)
 - Set `TRUST_PROXY` to match your ingress / proxy topology
 - Provide RSA keys via `RSA_PRIVATE_KEY_BASE64` / `RSA_PUBLIC_KEY_BASE64`
+- Optionally provide additional verification-only RSA public keys via `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` (base64-encoded concatenated PEM blocks)
 - Configure `PUBLIC_URL` to your external URL
 - Set `VERIFICATION_URI` to your public device verification URL
 - Set `TAOSTATS_API_KEY` if using `delegate:*` or `staker:*` scopes
 - Monitor `/health` endpoint (checks both subtensor and database connectivity)
+
+### Signing-key rotation
+
+The active RSA key remains the only signing key. Add one or more public keys to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` by base64-encoding their concatenated PEM blocks; never include private keys in this value. The gateway publishes these keys after the active key and accepts them for its own token verification.
+
+1. Add the NEXT public key to `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
+2. Purge any CDN or proxy cache of `/.well-known/jwks.json`, then wait at least the longest verifier JWKS cache. The gateway advertises `max-age=3600` (one hour), and the current verifier cache limit is one hour. Without the purge, a verifier can refetch a cached response that predates NEXT and hold it for another interval. Before continuing, confirm each verifying service has NEXT's `kid` in the JWKS it is using.
+3. Make NEXT the active keypair in `RSA_PRIVATE_KEY_BASE64` and `RSA_PUBLIC_KEY_BASE64`, replace NEXT with the OLD public key in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64`, and deploy. The gateway refuses to start if a key appears in both places or if the private and public halves of the active keypair do not match. Continue signing with NEXT while the gateway verifies tokens from both keys.
+4. Wait until every token signed by OLD has expired before removing it. Count from when the last instance signing with OLD stopped, using the lifetimes in force while OLD was signing, not the current settings. With the defaults, refresh tokens are the long pole at 86,400 seconds (24 hours), set by `JWT_REFRESH_TOKEN_EXPIRY`. Tokens for subnet scopes expire with the subnet epoch, not the configured lifetime, so the safe cutoff is the latest `exp` of any token OLD signed, plus verifier clock tolerance. That `exp` can fall up to 60 seconds after the epoch boundary and is never less than 300 seconds after issue.
+5. Remove OLD from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy.
+
+For a suspected private-key compromise, first identify which key leaked. If it is a verification-only key, remove it from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` and deploy; never promote it. If it is the active key, call it OLD and promote a NEXT keypair whose private key is known to be uncompromised. Do not wait: in one deploy, make NEXT the active keypair, remove NEXT from `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` if it was published there as a standby, and leave OLD out entirely. The gateway stops accepting OLD tokens at once, but that alone does not contain the compromise: a verifier or an intermediary cache holding the previous JWKS keeps trusting OLD, and rejects NEXT, until it refreshes. With caches at more than one layer that can exceed any single cache lifetime, so do not rely on elapsed time.
+
+After the deploy, purge any CDN or proxy cache of `/.well-known/jwks.json`, then restart or otherwise force a JWKS refresh in every verifying service. Confirm for each one that the compromised key's `kid` is absent from the key set it is using, or that an otherwise valid token signed by that key fails at key lookup, and that a token signed by the key now active verifies. A rejection for expiry or audience proves nothing.
+
+Removing OLD does not undo what it was used for. An authorization code or refresh token forged with OLD and redeemed while OLD was trusted yields tokens signed by the active key, and that refresh session keeps rotating. Rotated refresh tokens carry no link to their predecessor, so sessions from the exposure window cannot be picked out reliably: stop token exchange, revoke every live refresh token, then resume. Users must sign in to the gateway again. Services that keep their own session after sign-in, such as a cookie, do not consult the gateway again, so each must invalidate the sessions it created in the exposure window, and must not create new ones from tokens issued before containment: pause sign-in there until those tokens have expired, or reject them by issue time. Access tokens already issued stay valid until they expire, counted from the moment exchange stopped.
+
+To avoid that window, keep a standby NEXT public key published in `RSA_VERIFICATION_PUBLIC_KEYS_BASE64` at all times, with its private key stored offline. Verifiers then already trust NEXT when an emergency swap happens; they still trust OLD until they refresh, so the purge and confirmation above are required either way.
 
 ## For Developers: Integrating with Auth Gateway
 

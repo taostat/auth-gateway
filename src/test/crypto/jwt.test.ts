@@ -2,7 +2,7 @@ import { cryptoWaitReady } from '@polkadot/util-crypto';
 import jwt from 'jsonwebtoken';
 
 import { config } from '../../config';
-import { loadKeys, getPrivateKey } from '../../crypto/keys';
+import { loadKeys, getKid, getPrivateKey } from '../../crypto/keys';
 import {
   createAccessToken,
   createRefreshToken,
@@ -60,8 +60,9 @@ describe('JWT', () => {
       issuer: config.jwtIssuer,
       audience: 'bittensor-apps',
       expiresIn: -10,
+      keyid: getKid(),
     });
-    expect(() => verifyToken(token)).toThrow();
+    expect(() => verifyToken(token)).toThrow('jwt expired');
   });
 
   test('verifyToken rejects wrong algorithm (HS256)', () => {
@@ -70,8 +71,9 @@ describe('JWT', () => {
       issuer: config.jwtIssuer,
       audience: 'bittensor-apps',
       expiresIn: 900,
+      keyid: getKid(),
     });
-    expect(() => verifyToken(token)).toThrow();
+    expect(() => verifyToken(token)).toThrow('invalid algorithm');
   });
 
   test('verifyToken rejects wrong issuer', () => {
@@ -80,8 +82,9 @@ describe('JWT', () => {
       issuer: 'wrong-issuer',
       audience: 'bittensor-apps',
       expiresIn: 900,
+      keyid: getKid(),
     });
-    expect(() => verifyToken(token)).toThrow();
+    expect(() => verifyToken(token)).toThrow('jwt issuer invalid');
   });
 
   test('createIdToken has type id, aud is client_id, and includes at_hash', () => {

@@ -68,6 +68,7 @@ export const config = {
   rsaPublicKeyPath: process.env['RSA_PUBLIC_KEY_PATH'] || undefined,
   rsaPrivateKeyBase64: process.env['RSA_PRIVATE_KEY_BASE64'] || undefined,
   rsaPublicKeyBase64: process.env['RSA_PUBLIC_KEY_BASE64'] || undefined,
+  rsaVerificationPublicKeysBase64: process.env['RSA_VERIFICATION_PUBLIC_KEYS_BASE64'] || undefined,
 
   // JWT
   jwtIssuer: normalizeUrl(optionalEnv('JWT_ISSUER', publicUrl)),
