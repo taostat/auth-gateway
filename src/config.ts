@@ -1,5 +1,8 @@
 import dotenv from 'dotenv';
+import type { FastifyServerOptions } from 'fastify';
 dotenv.config({ quiet: process.env['NODE_ENV'] === 'test' });
+
+type TrustProxySetting = NonNullable<FastifyServerOptions['trustProxy']>;
 
 function optionalEnv(name: string, defaultValue: string): string {
   const value = process.env[name];
@@ -18,26 +21,31 @@ function normalizeUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
-function trustProxyEnv(name: string, defaultValue: boolean | string | string[]): boolean | string | string[] {
+export function parseTrustProxySetting(raw: string, name = 'TRUST_PROXY'): TrustProxySetting {
+  const trimmed = raw.trim();
+  if (trimmed === 'false') return false;
+  if (trimmed === 'true') {
+    throw new Error(`${name}: "true" is unsafe — set a trusted proxy hop count or comma-separated proxy IPs/CIDRs.`);
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    const hops = Number(trimmed);
+    if (!Number.isSafeInteger(hops) || hops < 0) {
+      throw new Error(`${name}: hop count must be a non-negative safe integer.`);
+    }
+    return (_address, hop) => hop < hops;
+  }
+
+  const proxies = trimmed.split(',').map((entry) => entry.trim());
+  if (proxies.some((entry) => entry === '')) {
+    throw new Error(`${name}: provide a hop count or a comma-separated list of trusted proxy IPs/CIDRs.`);
+  }
+  return proxies.length === 1 ? proxies[0]! : proxies;
+}
+
+function trustProxyEnv(name: string, defaultValue: TrustProxySetting): TrustProxySetting {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return defaultValue;
-
-  const trimmed = raw.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (/^\d+$/.test(trimmed)) {
-    throw new Error(
-      `${name}: hop counts are not supported — fastify trusts no proxy when given a number, ` +
-        `so X-Forwarded-* would be ignored. Set "true" or a comma-separated list of trusted proxy IPs/CIDRs.`,
-    );
-  }
-  if (trimmed.includes(',')) {
-    return trimmed
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-  }
-  return trimmed;
+  return parseTrustProxySetting(raw, name);
 }
 
 const network = optionalEnv('NETWORK', 'mainnet');
