@@ -129,7 +129,7 @@ An auth challenge can be bound to an active OAuth client with `client_id`, `purp
 
 The exact text to sign is `taostats-auth:<purpose>:<client_id>:<context or ->:<uuid>`. The response remains `{nonce, expires_in}`. Submit that nonce, the same address, and its signature to `/v1/auth/verify`. Verification consumes the challenge once, checks the active client, and issues an access token with `client_id`, `purpose`, and `context` when supplied. Consumers validate the token's signature, issuer, audience, expiry, and `type: "access"`, then match the expected `client_id`, `purpose`, and context for the operation. OAuth grants use the authorization-code or device flow and their token exchange.
 
-Requests without binding fields retain `taostats-auth:<scopes>:<uuid>` (`none` for empty scopes), optional address binding, and the existing token claims. Challenge and verify limits apply per end-client IP through Fastify's `request.ip`. Trusted server callers forward the end client's IP in `X-Forwarded-For`; configure `TRUST_PROXY` with their trusted proxy IPs/CIDRs. `false` uses the socket IP, and `true` trusts every proxy hop; use `true` behind an ingress that controls forwarded headers and is the gateway's exclusive entry point.
+Requests without binding fields retain `taostats-auth:<scopes>:<uuid>` (`none` for empty scopes), optional address binding, and the existing token claims. Rate limits use Fastify's proxy-resolved `request.ip` by default. Set `TRUST_PROXY` to the exact trusted proxy hop count or a comma-separated list of trusted proxy IPs/CIDRs. The default `false` trusts no proxies, and `true` is rejected. `TRUST_CLOUDFLARE_HEADER` defaults to `false`; enable it only when every request arrives through Cloudflare via a Tunnel or edge that overwrites `CF-Connecting-IP`. Enabling it requires `TRUST_PROXY` to be an explicit IP/CIDR list (not a hop count or boolean), and the header is used only when the immediate socket peer matches that list.
 
 ### OAuth2 (Authorization Code)
 
@@ -200,7 +200,8 @@ Confidential clients must authenticate when calling `/v1/device/code`. Public cl
 | `PORT` | Server port | `3000` | No |
 | `HOST` | Bind address | `0.0.0.0` | No |
 | `NODE_ENV` | Environment | `development` | No |
-| `TRUST_PROXY` | Fastify proxy trust setting (`false`, `true`, or a comma-separated list of trusted proxy IPs/CIDRs) | `false` | No |
+| `TRUST_PROXY` | Fastify proxy trust setting (`false`, a hop count, or a comma-separated list of trusted proxy IPs/CIDRs; `true` is rejected) | `false` | No |
+| `TRUST_CLOUDFLARE_HEADER` | Use `CF-Connecting-IP` only from a listed proxy; requires `TRUST_PROXY` IP/CIDR list and Cloudflare overwrite on every request | `false` | No |
 | `NETWORK` | Network mode (`mainnet` or `testnet`) | `mainnet` | No |
 | `RSA_PRIVATE_KEY_PATH` | Path to RSA private key | — | Yes* |
 | `RSA_PUBLIC_KEY_PATH` | Path to RSA public key | — | Yes* |
