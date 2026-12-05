@@ -1,4 +1,19 @@
-import { parseTrustProxySetting } from '../config';
+import { parseBooleanSetting, parseTrustProxySetting } from '../config';
+
+describe('boolean configuration', () => {
+  test('uses the safe default when a flag is unset', () => {
+    expect(parseBooleanSetting(undefined, 'TRUST_CLOUDFLARE_HEADER', false)).toBe(false);
+  });
+
+  test('accepts explicit true and false values', () => {
+    expect(parseBooleanSetting('true', 'TRUST_CLOUDFLARE_HEADER', false)).toBe(true);
+    expect(parseBooleanSetting('false', 'TRUST_CLOUDFLARE_HEADER', true)).toBe(false);
+  });
+
+  test('rejects invalid boolean values', () => {
+    expect(() => parseBooleanSetting('yes', 'TRUST_CLOUDFLARE_HEADER', false)).toThrow('must be "true" or "false"');
+  });
+});
 
 describe('TRUST_PROXY configuration', () => {
   test('defaults can disable proxy trust', () => {

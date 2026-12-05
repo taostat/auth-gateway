@@ -28,19 +28,21 @@ function trustedPeerMatcher(trustProxy: TrustProxySetting): (address: string) =>
 }
 
 /**
- * Return the client address from Cloudflare only when the immediate socket peer
- * is configured as a trusted proxy. Otherwise use the socket peer and ignore
- * client-controlled forwarding headers.
+ * Use Cloudflare's client address only when explicitly enabled and the immediate
+ * socket peer is trusted. Otherwise use Fastify's proxy-resolved request.ip.
  */
-export function getClientIp(request: FastifyRequest, trustProxy: TrustProxySetting = config.trustProxy): string {
+export function getClientIp(
+  request: FastifyRequest,
+  trustProxy: TrustProxySetting = config.trustProxy,
+  trustCloudflareHeader: boolean = config.trustCloudflareHeader,
+): string {
   const peer = request.raw.socket.remoteAddress;
-  if (!peer) return 'unknown';
 
   const cloudflareIp = request.headers['cf-connecting-ip'];
-  if (trustedPeerMatcher(trustProxy)(peer) && typeof cloudflareIp === 'string') {
+  if (trustCloudflareHeader && peer && trustedPeerMatcher(trustProxy)(peer) && typeof cloudflareIp === 'string') {
     const candidate = cloudflareIp.trim();
     if (isIP(candidate)) return candidate.toLowerCase();
   }
 
-  return peer.toLowerCase();
+  return request.ip || peer?.toLowerCase() || 'unknown';
 }

@@ -21,6 +21,15 @@ function normalizeUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
+export function parseBooleanSetting(raw: string | undefined, name: string, defaultValue: boolean): boolean {
+  if (raw === undefined || raw === '') return defaultValue;
+
+  const trimmed = raw.trim();
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  throw new Error(`${name} must be "true" or "false", received "${raw}".`);
+}
+
 export function parseTrustProxySetting(raw: string, name = 'TRUST_PROXY'): TrustProxySetting {
   const trimmed = raw.trim();
   if (trimmed === 'false') return false;
@@ -66,6 +75,7 @@ export const config = {
   host: optionalEnv('HOST', '0.0.0.0'),
   nodeEnv: optionalEnv('NODE_ENV', 'development'),
   trustProxy: trustProxyEnv('TRUST_PROXY', false),
+  trustCloudflareHeader: parseBooleanSetting(process.env['TRUST_CLOUDFLARE_HEADER'], 'TRUST_CLOUDFLARE_HEADER', false),
 
   // Network
   network: network as 'mainnet' | 'testnet',

@@ -129,7 +129,7 @@ An auth challenge can be bound to an active OAuth client with `client_id`, `purp
 
 The exact text to sign is `taostats-auth:<purpose>:<client_id>:<context or ->:<uuid>`. The response remains `{nonce, expires_in}`. Submit that nonce, the same address, and its signature to `/v1/auth/verify`. Verification consumes the challenge once, checks the active client, and issues an access token with `client_id`, `purpose`, and `context` when supplied. Consumers validate the token's signature, issuer, audience, expiry, and `type: "access"`, then match the expected `client_id`, `purpose`, and context for the operation. OAuth grants use the authorization-code or device flow and their token exchange.
 
-Requests without binding fields retain `taostats-auth:<scopes>:<uuid>` (`none` for empty scopes), optional address binding, and the existing token claims. Rate limits use `CF-Connecting-IP` only when the socket peer is a configured trusted proxy; otherwise they use the socket peer and ignore client-supplied forwarding headers. Set `TRUST_PROXY` to the exact trusted proxy hop count or a comma-separated list of trusted proxy IPs/CIDRs. The default `false` trusts no proxies, and `true` is rejected.
+Requests without binding fields retain `taostats-auth:<scopes>:<uuid>` (`none` for empty scopes), optional address binding, and the existing token claims. Rate limits use Fastify's proxy-resolved `request.ip` by default. Set `TRUST_PROXY` to the exact trusted proxy hop count or a comma-separated list of trusted proxy IPs/CIDRs. The default `false` trusts no proxies, and `true` is rejected. `TRUST_CLOUDFLARE_HEADER` defaults to `false`; enable it only when every request arrives through Cloudflare via a Tunnel or edge that overwrites `CF-Connecting-IP`. When enabled, the header is used only if the immediate socket peer is also trusted by `TRUST_PROXY`.
 
 ### OAuth2 (Authorization Code)
 
@@ -201,6 +201,7 @@ Confidential clients must authenticate when calling `/v1/device/code`. Public cl
 | `HOST` | Bind address | `0.0.0.0` | No |
 | `NODE_ENV` | Environment | `development` | No |
 | `TRUST_PROXY` | Fastify proxy trust setting (`false`, a hop count, or a comma-separated list of trusted proxy IPs/CIDRs; `true` is rejected) | `false` | No |
+| `TRUST_CLOUDFLARE_HEADER` | Use `CF-Connecting-IP` when the socket peer is trusted; enable only behind Cloudflare that overwrites the header | `false` | No |
 | `NETWORK` | Network mode (`mainnet` or `testnet`) | `mainnet` | No |
 | `RSA_PRIVATE_KEY_PATH` | Path to RSA private key | — | Yes* |
 | `RSA_PUBLIC_KEY_PATH` | Path to RSA public key | — | Yes* |
