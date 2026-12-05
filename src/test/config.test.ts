@@ -1,4 +1,4 @@
-import { parseBooleanSetting, parseTrustProxySetting } from '../config';
+import { parseBooleanSetting, parseTrustProxySetting, validateCloudflareHeaderTrust } from '../config';
 
 describe('boolean configuration', () => {
   test('uses the safe default when a flag is unset', () => {
@@ -36,5 +36,12 @@ describe('TRUST_PROXY configuration', () => {
 
   test('rejects trusting every proxy', () => {
     expect(() => parseTrustProxySetting('true')).toThrow('"true" is unsafe');
+  });
+
+  test('allows the Cloudflare header only with an explicit IP/CIDR list', () => {
+    expect(() => validateCloudflareHeaderTrust(parseTrustProxySetting('10.0.0.0/8,192.0.2.20'), true)).not.toThrow();
+    expect(() => validateCloudflareHeaderTrust(parseTrustProxySetting('loopback'), true)).toThrow(
+      'requires TRUST_PROXY to be an explicit IP/CIDR list',
+    );
   });
 });

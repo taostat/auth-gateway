@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import dotenv from 'dotenv';
 import type { FastifyServerOptions } from 'fastify';
 dotenv.config({ quiet: process.env['NODE_ENV'] === 'test' });
@@ -55,6 +56,30 @@ function trustProxyEnv(name: string, defaultValue: TrustProxySetting): TrustProx
   const raw = process.env[name];
   if (raw === undefined || raw === '') return defaultValue;
   return parseTrustProxySetting(raw, name);
+}
+
+function isExplicitProxyIpOrCidr(proxy: string): boolean {
+  const [address, prefix, ...extra] = proxy.split('/');
+  if (extra.length > 0 || !address) return false;
+
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d+$/.test(prefix)) return false;
+
+  const prefixLength = Number(prefix);
+  return prefixLength <= (family === 4 ? 32 : 128);
+}
+
+export function validateCloudflareHeaderTrust(trustProxy: TrustProxySetting, enabled: boolean): void {
+  if (!enabled) return;
+
+  const proxyRanges = typeof trustProxy === 'string' ? [trustProxy] : Array.isArray(trustProxy) ? trustProxy : null;
+  if (!proxyRanges?.length || !proxyRanges.every(isExplicitProxyIpOrCidr)) {
+    throw new Error(
+      'TRUST_CLOUDFLARE_HEADER=true requires TRUST_PROXY to be an explicit IP/CIDR list; hop counts and boolean settings are not allowed.',
+    );
+  }
 }
 
 const network = optionalEnv('NETWORK', 'mainnet');
@@ -146,6 +171,8 @@ export const config = {
   enableEventLog: optionalEnv('ENABLE_EVENT_LOG', 'true') === 'true',
   eventLogRetentionDays: intEnv('EVENT_LOG_RETENTION_DAYS', 30),
 };
+
+validateCloudflareHeaderTrust(config.trustProxy, config.trustCloudflareHeader);
 
 // Production safety checks
 if (config.nodeEnv === 'production' && config.isTestnet) {

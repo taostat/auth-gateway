@@ -1,6 +1,6 @@
 import Fastify, { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { registerRateLimit } from '../../middleware/rateLimit';
-import { parseTrustProxySetting } from '../../config';
+import { parseTrustProxySetting, validateCloudflareHeaderTrust } from '../../config';
 
 const trustedProxies = ['10.0.0.0/8'];
 
@@ -9,6 +9,7 @@ async function buildRateLimitedApp(
   routeMax = 2,
   trustCloudflareHeader = false,
 ): Promise<FastifyInstance> {
+  validateCloudflareHeaderTrust(trustProxy, trustCloudflareHeader);
   const app = Fastify({ logger: false, trustProxy });
   await registerRateLimit(app, trustProxy, trustCloudflareHeader);
   for (const url of ['/v1/auth/challenge', '/v1/auth/verify']) {
@@ -87,20 +88,20 @@ describe.each(['/v1/auth/challenge', '/v1/auth/verify'])('rate limit client IP s
     }
   });
 
-  test('ignores CF-Connecting-IP from an untrusted socket peer even when enabled', async () => {
-    const app = await buildRateLimitedApp(trustedProxies, 2, true);
+  test('uses CF-Connecting-IP only for peers inside the configured CIDR list', async () => {
+    const app = await buildRateLimitedApp(trustedProxies, 1, true);
     try {
-      const send = (cloudflareIp: string) =>
+      const send = (remoteAddress: string, cloudflareIp: string) =>
         app.inject({
           method: 'POST',
           url,
-          remoteAddress: '203.0.113.20',
+          remoteAddress,
           headers: { 'cf-connecting-ip': cloudflareIp },
         });
 
-      expect((await send('198.51.100.10')).statusCode).toBe(200);
-      expect((await send('198.51.100.11')).statusCode).toBe(200);
-      expect((await send('198.51.100.12')).statusCode).toBe(429);
+      expect((await send('10.0.0.2', '198.51.100.10')).statusCode).toBe(200);
+      expect((await send('203.0.113.20', '198.51.100.10')).statusCode).toBe(200);
+      expect((await send('203.0.113.20', '198.51.100.11')).statusCode).toBe(429);
     } finally {
       await app.close();
     }
@@ -204,24 +205,11 @@ test('global rate limits distinguish trusted Cloudflare client addresses', async
   }
 });
 
-test('supports a configured trusted proxy hop count for CF-Connecting-IP', async () => {
-  const app = await buildRateLimitedApp(parseTrustProxySetting('1'), 1, true);
-  try {
-    const first = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/challenge',
-      remoteAddress: '10.0.0.2',
-      headers: { 'cf-connecting-ip': '198.51.100.10' },
-    });
-    const second = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/challenge',
-      remoteAddress: '10.0.0.2',
-      headers: { 'cf-connecting-ip': '198.51.100.11' },
-    });
-    expect(first.statusCode).toBe(200);
-    expect(second.statusCode).toBe(200);
-  } finally {
-    await app.close();
-  }
+test('rejects enabling the Cloudflare header with hop-count or boolean proxy trust', () => {
+  expect(() => validateCloudflareHeaderTrust(parseTrustProxySetting('1'), true)).toThrow(
+    'requires TRUST_PROXY to be an explicit IP/CIDR list',
+  );
+  expect(() => validateCloudflareHeaderTrust(false, true)).toThrow(
+    'requires TRUST_PROXY to be an explicit IP/CIDR list',
+  );
 });
