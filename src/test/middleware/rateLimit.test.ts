@@ -1,6 +1,6 @@
 import Fastify, { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { registerRateLimit } from '../../middleware/rateLimit';
-import { parseTrustProxySetting, validateCloudflareHeaderTrust } from '../../config';
+import { config, parseTrustProxySetting, validateCloudflareHeaderTrust } from '../../config';
 
 const trustedProxies = ['10.0.0.0/8'];
 
@@ -23,6 +23,44 @@ async function buildRateLimitedApp(
 }
 
 describe.each(['/v1/auth/challenge', '/v1/auth/verify'])('rate limit client IP selection for %s', (url) => {
+  test('uses the socket IP when proxy trust is disabled', async () => {
+    const app = await buildRateLimitedApp(false, 1);
+    try {
+      const send = (remoteAddress: string, forwardedIp: string) =>
+        app.inject({
+          method: 'POST',
+          url,
+          remoteAddress,
+          headers: { 'x-forwarded-for': forwardedIp },
+        });
+
+      expect((await send('198.51.100.10', '203.0.113.1')).statusCode).toBe(200);
+      expect((await send('198.51.100.10', '203.0.113.2')).statusCode).toBe(429);
+      expect((await send('198.51.100.11', '203.0.113.2')).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('does not split the per-IP bucket by body client_id', async () => {
+    const app = await buildRateLimitedApp(false, 2);
+    try {
+      const send = (clientId: string) =>
+        app.inject({
+          method: 'POST',
+          url,
+          remoteAddress: '198.51.100.10',
+          payload: { client_id: clientId },
+        });
+
+      expect((await send('client-a')).statusCode).toBe(200);
+      expect((await send('client-b')).statusCode).toBe(200);
+      expect((await send('client-c')).statusCode).toBe(429);
+    } finally {
+      await app.close();
+    }
+  });
+
   test('uses Cloudflare client IP and ignores forged X-Forwarded-For values', async () => {
     const app = await buildRateLimitedApp(trustedProxies, 2, true);
     try {
@@ -61,6 +99,50 @@ describe.each(['/v1/auth/challenge', '/v1/auth/verify'])('rate limit client IP s
       expect((await send('198.51.100.10')).statusCode).toBe(200);
       expect((await send('198.51.100.10')).statusCode).toBe(429);
       expect((await send('198.51.100.11')).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('stops at the first untrusted hop in a multi-hop X-Forwarded-For chain', async () => {
+    const app = await buildRateLimitedApp(['10.0.0.0/8', '192.0.2.20'], 2);
+    try {
+      const send = (clientSuppliedIp: string, clientIp = '198.51.100.10') =>
+        app.inject({
+          method: 'POST',
+          url,
+          remoteAddress: '10.0.0.2',
+          headers: {
+            'x-forwarded-for': `${clientSuppliedIp}, ${clientIp}, 192.0.2.20`,
+          },
+        });
+
+      expect((await send('203.0.113.1')).statusCode).toBe(200);
+      expect((await send('203.0.113.2')).statusCode).toBe(200);
+      expect((await send('203.0.113.3')).statusCode).toBe(429);
+      expect((await send('203.0.113.1', '198.51.100.11')).statusCode).toBe(200);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test('resolves a multi-entry X-Forwarded-For chain using a trusted hop count', async () => {
+    const app = await buildRateLimitedApp(parseTrustProxySetting('1'), 2);
+    try {
+      const send = (clientSuppliedIp: string, clientIp = '198.51.100.10') =>
+        app.inject({
+          method: 'POST',
+          url,
+          remoteAddress: '10.0.0.2',
+          headers: {
+            'x-forwarded-for': `${clientSuppliedIp}, ${clientIp}`,
+          },
+        });
+
+      expect((await send('203.0.113.1')).statusCode).toBe(200);
+      expect((await send('203.0.113.2')).statusCode).toBe(200);
+      expect((await send('203.0.113.3')).statusCode).toBe(429);
+      expect((await send('203.0.113.1', '198.51.100.11')).statusCode).toBe(200);
     } finally {
       await app.close();
     }
@@ -133,7 +215,7 @@ describe.each(['/v1/auth/challenge', '/v1/auth/verify'])('rate limit client IP s
 test('global rate limits use Fastify proxy-resolved IP instead of forged X-Forwarded-For values', async () => {
   const app = await buildRateLimitedApp(trustedProxies);
   try {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < config.rateLimitGlobal; i++) {
       const response = await app.inject({
         method: 'GET',
         url: '/global',
@@ -166,7 +248,7 @@ test('global rate limits use Fastify proxy-resolved IP instead of forged X-Forwa
 test('global rate limits distinguish trusted Cloudflare client addresses', async () => {
   const app = await buildRateLimitedApp(trustedProxies, 2, true);
   try {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < config.rateLimitGlobal; i++) {
       const response = await app.inject({
         method: 'GET',
         url: '/global',
