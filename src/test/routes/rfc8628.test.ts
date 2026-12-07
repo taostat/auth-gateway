@@ -334,6 +334,48 @@ describe('RFC 8628 Compliance', () => {
       expect(JSON.parse(second.payload).error).toBe('slow_down');
     });
 
+    test('public device-code polling limits are scoped per caller IP', async () => {
+      const clientId = 'rate-limited-public-device';
+      addTestClient(
+        createPublicTestClient({
+          client_id: clientId,
+          rate_limit: 1,
+          grant_types: ['urn:ietf:params:oauth:grant-type:device_code'],
+        }),
+      );
+
+      const firstCodeRes = await requestPublicDeviceCode({ client_id: clientId });
+      expect(firstCodeRes.statusCode).toBe(200);
+      const { device_code: firstDeviceCode } = JSON.parse(firstCodeRes.payload);
+      const poll = (deviceCode: string, callerIp: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/oauth/token',
+          remoteAddress: callerIp,
+          payload: {
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+            device_code: deviceCode,
+            client_id: clientId,
+          },
+        });
+
+      const first = await poll(firstDeviceCode, '198.51.100.10');
+      expect(first.statusCode).toBe(400);
+      expect(JSON.parse(first.payload).error).toBe('authorization_pending');
+
+      const second = await poll(firstDeviceCode, '198.51.100.10');
+      expect(second.statusCode).toBe(400);
+      expect(JSON.parse(second.payload).error).toBe('slow_down');
+
+      const secondCodeRes = await requestPublicDeviceCode({ client_id: clientId });
+      expect(secondCodeRes.statusCode).toBe(200);
+      const { device_code: secondDeviceCode } = JSON.parse(secondCodeRes.payload);
+      expect(secondDeviceCode).not.toBe(firstDeviceCode);
+      const otherCaller = await poll(secondDeviceCode, '198.51.100.11');
+      expect(otherCaller.statusCode).toBe(400);
+      expect(JSON.parse(otherCaller.payload).error).toBe('authorization_pending');
+    });
+
     test('successful token response after full approval flow', async () => {
       const address = await getAliceAddress();
       const codeRes = await requestDeviceCode();

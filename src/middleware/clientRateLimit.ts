@@ -10,15 +10,27 @@ interface RateWindow {
 
 const WINDOW_MS = 60_000; // 1 minute
 
-const counters = new BoundedMap<string, RateWindow>(10_000, (entry) => Date.now() - entry.windowStart > WINDOW_MS);
+// The bounded store holds 10,000 windows; an evicted key starts a fresh window when seen again.
+function isRateWindowExpired(entry: RateWindow): boolean {
+  return Date.now() - entry.windowStart > WINDOW_MS;
+}
+
+const counters = new BoundedMap<string, RateWindow>(10_000, isRateWindowExpired);
 
 export interface RateLimitOptions {
+  /** Fastify-resolved caller IP for public clients. */
+  callerIp?: string | undefined;
   /**
    * If true, throw SlowDownError (RFC 8628 `slow_down`) instead of a generic
    * 429. Use for device-code polling so CLIs get an OAuth error code they
    * recognize and back off correctly.
    */
   slowDownOnExceed?: boolean;
+}
+
+function getCounterKey(clientId: string, callerIp?: string): string {
+  if (callerIp === undefined) return JSON.stringify(['client', clientId]);
+  return JSON.stringify(['caller', clientId, callerIp]);
 }
 
 /**
@@ -35,10 +47,11 @@ export function checkClientRateLimit(
   if (limit <= 0) return; // 0 = unlimited
 
   const now = Date.now();
-  const existing = counters.get(clientId);
+  const counterKey = getCounterKey(clientId, opts.callerIp);
+  const existing = counters.get(counterKey);
 
   if (!existing || now - existing.windowStart > WINDOW_MS) {
-    counters.set(clientId, { count: 1, windowStart: now });
+    counters.set(counterKey, { count: 1, windowStart: now });
     return;
   }
 

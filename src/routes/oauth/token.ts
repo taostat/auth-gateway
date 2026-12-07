@@ -534,6 +534,7 @@ export async function tokenRoutes(fastify: FastifyInstance): Promise<void> {
       const isDeviceCodeGrant = grant_type === 'urn:ietf:params:oauth:grant-type:device_code';
       checkClientRateLimit(client.client_id, client.rate_limit, 'token', {
         slowDownOnExceed: isDeviceCodeGrant,
+        callerIp: client.client_type === 'public' ? request.ip : undefined,
       });
 
       const allowedGrant =
@@ -646,7 +647,9 @@ export async function tokenRoutes(fastify: FastifyInstance): Promise<void> {
 
       const { client } = await authenticateClient(request);
       enforceAllowedOriginForClient(request, client.allowed_origins);
-      checkClientRateLimit(client.client_id, client.rate_limit, 'token');
+      checkClientRateLimit(client.client_id, client.rate_limit, 'token', {
+        callerIp: client.client_type === 'public' ? request.ip : undefined,
+      });
 
       const signMethod = clientSignMethodLabel(client);
       try {
