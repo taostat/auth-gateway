@@ -1,5 +1,9 @@
+import { isIP } from 'node:net';
 import dotenv from 'dotenv';
+import type { FastifyServerOptions } from 'fastify';
 dotenv.config({ quiet: process.env['NODE_ENV'] === 'test' });
+
+type TrustProxySetting = NonNullable<FastifyServerOptions['trustProxy']>;
 
 function optionalEnv(name: string, defaultValue: string): string {
   const value = process.env[name];
@@ -18,26 +22,64 @@ function normalizeUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
 
-function trustProxyEnv(name: string, defaultValue: boolean | string | string[]): boolean | string | string[] {
-  const raw = process.env[name];
+export function parseBooleanSetting(raw: string | undefined, name: string, defaultValue: boolean): boolean {
   if (raw === undefined || raw === '') return defaultValue;
 
   const trimmed = raw.trim();
   if (trimmed === 'true') return true;
   if (trimmed === 'false') return false;
-  if (/^\d+$/.test(trimmed)) {
+  throw new Error(`${name} must be "true" or "false", received "${raw}".`);
+}
+
+export function parseTrustProxySetting(raw: string, name = 'TRUST_PROXY'): TrustProxySetting {
+  const trimmed = raw.trim();
+  if (trimmed === 'false') return false;
+  if (trimmed === 'true') {
+    throw new Error(`${name}: "true" is unsafe — set a trusted proxy hop count or comma-separated proxy IPs/CIDRs.`);
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    const hops = Number(trimmed);
+    if (!Number.isSafeInteger(hops) || hops < 0) {
+      throw new Error(`${name}: hop count must be a non-negative safe integer.`);
+    }
+    return (_address, hop) => hop < hops;
+  }
+
+  const proxies = trimmed.split(',').map((entry) => entry.trim());
+  if (proxies.some((entry) => entry === '')) {
+    throw new Error(`${name}: provide a hop count or a comma-separated list of trusted proxy IPs/CIDRs.`);
+  }
+  return proxies.length === 1 ? proxies[0]! : proxies;
+}
+
+function trustProxyEnv(name: string, defaultValue: TrustProxySetting): TrustProxySetting {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return defaultValue;
+  return parseTrustProxySetting(raw, name);
+}
+
+function isExplicitProxyIpOrCidr(proxy: string): boolean {
+  const [address, prefix, ...extra] = proxy.split('/');
+  if (extra.length > 0 || !address) return false;
+
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d+$/.test(prefix)) return false;
+
+  const prefixLength = Number(prefix);
+  return prefixLength <= (family === 4 ? 32 : 128);
+}
+
+export function validateCloudflareHeaderTrust(trustProxy: TrustProxySetting, enabled: boolean): void {
+  if (!enabled) return;
+
+  const proxyRanges = typeof trustProxy === 'string' ? [trustProxy] : Array.isArray(trustProxy) ? trustProxy : null;
+  if (!proxyRanges?.length || !proxyRanges.every(isExplicitProxyIpOrCidr)) {
     throw new Error(
-      `${name}: hop counts are not supported — fastify trusts no proxy when given a number, ` +
-        `so X-Forwarded-* would be ignored. Set "true" or a comma-separated list of trusted proxy IPs/CIDRs.`,
+      'TRUST_CLOUDFLARE_HEADER=true requires TRUST_PROXY to be an explicit IP/CIDR list; hop counts and boolean settings are not allowed.',
     );
   }
-  if (trimmed.includes(',')) {
-    return trimmed
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-  }
-  return trimmed;
 }
 
 const network = optionalEnv('NETWORK', 'mainnet');
@@ -58,6 +100,7 @@ export const config = {
   host: optionalEnv('HOST', '0.0.0.0'),
   nodeEnv: optionalEnv('NODE_ENV', 'development'),
   trustProxy: trustProxyEnv('TRUST_PROXY', false),
+  trustCloudflareHeader: parseBooleanSetting(process.env['TRUST_CLOUDFLARE_HEADER'], 'TRUST_CLOUDFLARE_HEADER', false),
 
   // Network
   network: network as 'mainnet' | 'testnet',
@@ -128,6 +171,8 @@ export const config = {
   enableEventLog: optionalEnv('ENABLE_EVENT_LOG', 'true') === 'true',
   eventLogRetentionDays: intEnv('EVENT_LOG_RETENTION_DAYS', 30),
 };
+
+validateCloudflareHeaderTrust(config.trustProxy, config.trustCloudflareHeader);
 
 // Production safety checks
 if (config.nodeEnv === 'production' && config.isTestnet) {
