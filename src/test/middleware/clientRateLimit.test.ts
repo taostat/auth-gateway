@@ -31,6 +31,26 @@ describe('Client Rate Limit', () => {
     expect(() => checkClientRateLimit('client-d', 3, 'token')).not.toThrow();
   });
 
+  test('public callers have separate counters for the same client', () => {
+    const firstCaller = { callerIp: '198.51.100.10' };
+    const secondCaller = { callerIp: '198.51.100.11' };
+
+    for (let i = 0; i < 3; i++) {
+      checkClientRateLimit('public-client', 3, 'token', firstCaller);
+    }
+    expect(() => checkClientRateLimit('public-client', 3, 'token', firstCaller)).toThrow();
+
+    for (let i = 0; i < 3; i++) {
+      expect(() => checkClientRateLimit('public-client', 3, 'token', secondCaller)).not.toThrow();
+    }
+    expect(() => checkClientRateLimit('public-client', 3, 'token', secondCaller)).toThrow();
+  });
+
+  test('caller key components do not collide on delimiters', () => {
+    checkClientRateLimit('client:one', 1, 'token', { callerIp: 'two' });
+    expect(() => checkClientRateLimit('client', 1, 'token', { callerIp: 'one:two' })).not.toThrow();
+  });
+
   test('counter resets after window expires', () => {
     for (let i = 0; i < 3; i++) {
       checkClientRateLimit('client-e', 3, 'token');
@@ -58,9 +78,10 @@ describe('Client Rate Limit', () => {
         checkClientRateLimit('client-g', 1, 'token');
       }
       fail('Should have thrown');
-    } catch (err: any) {
-      expect(err.statusCode).toBe(429);
-      expect(err.error).toBe('Too Many Requests');
+    } catch (err: unknown) {
+      const rateLimitError = err as { statusCode: number; error: string };
+      expect(rateLimitError.statusCode).toBe(429);
+      expect(rateLimitError.error).toBe('Too Many Requests');
     }
   });
 
@@ -69,10 +90,11 @@ describe('Client Rate Limit', () => {
     try {
       checkClientRateLimit('client-h', 1, 'token');
       fail('Should have thrown');
-    } catch (err: any) {
-      expect(err.name).toBe('RateLimitError');
-      expect(err.retryAfter).toBeGreaterThanOrEqual(1);
-      expect(err.retryAfter).toBeLessThanOrEqual(60);
+    } catch (err: unknown) {
+      const rateLimitError = err as { name: string; retryAfter: number };
+      expect(rateLimitError.name).toBe('RateLimitError');
+      expect(rateLimitError.retryAfter).toBeGreaterThanOrEqual(1);
+      expect(rateLimitError.retryAfter).toBeLessThanOrEqual(60);
     }
   });
 
@@ -81,10 +103,11 @@ describe('Client Rate Limit', () => {
     try {
       checkClientRateLimit('client-i', 1, 'token', { slowDownOnExceed: true });
       fail('Should have thrown');
-    } catch (err: any) {
-      expect(err.name).toBe('SlowDownError');
-      expect(err.statusCode).toBe(400);
-      expect(err.error).toBe('slow_down');
+    } catch (err: unknown) {
+      const slowDownError = err as { name: string; statusCode: number; error: string };
+      expect(slowDownError.name).toBe('SlowDownError');
+      expect(slowDownError.statusCode).toBe(400);
+      expect(slowDownError.error).toBe('slow_down');
     }
   });
 });

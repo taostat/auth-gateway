@@ -46,6 +46,7 @@ import { generateS256Challenge } from '../../crypto/pkce';
 import { clearTestChallenges, clearTestConsumedCodes } from '../helpers/mockDb';
 import { verifyIdToken, verifyToken, computeAtHash } from '../../crypto/jwt';
 import { getPrivateKey, getKid } from '../../crypto/keys';
+import { clearRateLimitCounters } from '../../middleware/clientRateLimit';
 import { config } from '../../config';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
@@ -393,6 +394,46 @@ describe('OAuth Routes', () => {
       expect(res.statusCode).toBe(401);
     });
 
+    test('public clients have independent rate limits per caller IP', async () => {
+      const clientId = 'public-rate-limit-token';
+      addTestClient(createPublicTestClient({ client_id: clientId, rate_limit: 1 }));
+      clearRateLimitCounters();
+
+      const requestToken = (remoteAddress: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/oauth/token',
+          remoteAddress,
+          payload: { grant_type: 'unsupported', client_id: clientId },
+        });
+
+      expect((await requestToken('198.51.100.10')).statusCode).toBe(400);
+      expect((await requestToken('198.51.100.10')).statusCode).toBe(429);
+      expect((await requestToken('198.51.100.11')).statusCode).toBe(400);
+      expect((await requestToken('198.51.100.11')).statusCode).toBe(429);
+    });
+
+    test('confidential clients share their rate limit across caller IPs', async () => {
+      const clientId = 'confidential-rate-limit-token';
+      addTestClient(createTestClient({ client_id: clientId, rate_limit: 1 }));
+      clearRateLimitCounters();
+
+      const requestToken = (remoteAddress: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/oauth/token',
+          remoteAddress,
+          payload: {
+            grant_type: 'unsupported',
+            client_id: clientId,
+            client_secret: TEST_CLIENT_SECRET,
+          },
+        });
+
+      expect((await requestToken('198.51.100.10')).statusCode).toBe(400);
+      expect((await requestToken('198.51.100.11')).statusCode).toBe(429);
+    });
+
     test('PKCE flow works for public client', async () => {
       const address = await getAliceAddress();
       const codeVerifier = crypto.randomBytes(32).toString('base64url');
@@ -506,6 +547,29 @@ describe('OAuth Routes', () => {
   });
 
   describe('POST /v1/oauth/refresh', () => {
+    test('public clients have independent refresh limits per caller IP', async () => {
+      const clientId = 'public-rate-limit-refresh';
+      addTestClient(createPublicTestClient({ client_id: clientId, rate_limit: 1 }));
+      clearRateLimitCounters();
+
+      const refresh = (remoteAddress: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/v1/oauth/refresh',
+          remoteAddress,
+          payload: {
+            grant_type: 'refresh_token',
+            refresh_token: 'invalid-refresh-token',
+            client_id: clientId,
+          },
+        });
+
+      expect((await refresh('198.51.100.10')).statusCode).toBe(401);
+      expect((await refresh('198.51.100.10')).statusCode).toBe(429);
+      expect((await refresh('198.51.100.11')).statusCode).toBe(401);
+      expect((await refresh('198.51.100.11')).statusCode).toBe(429);
+    });
+
     test('refreshes token pair with client auth and DB-backed rotation', async () => {
       const address = await getAliceAddress();
 
